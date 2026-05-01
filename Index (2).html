@@ -1,0 +1,905 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- Allow camera access inside Google Apps Script iframe on mobile Chrome -->
+  <meta http-equiv="Permissions-Policy" content="camera=*" />
+  <meta http-equiv="Feature-Policy" content="camera *" />
+  <title>Whirlpool FG Scanner</title>
+
+  <!-- html5-qrcode: Reliable open-source barcode scanner with camera support -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+
+  <!-- Google Fonts: Industrial + clean pairing for factory/MES context -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;800&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+
+  <style>
+    /* =====================================================================
+       CSS CUSTOM PROPERTIES — Industrial MES theme
+       Whirlpool blue (#003087) anchors the palette; amber for warnings,
+       green for success, a near-black background for factory-floor legibility.
+    ===================================================================== */
+    :root {
+      --bg-deep:      #0d0f14;
+      --bg-card:      #161a22;
+      --bg-card-alt:  #1e2330;
+      --border:       rgba(255,255,255,0.08);
+      --border-bright:rgba(255,255,255,0.15);
+
+      --blue-primary: #0057b8;
+      --blue-light:   #1a8fff;
+      --blue-glow:    rgba(0,87,184,0.35);
+
+      --green:        #00d68f;
+      --green-bg:     rgba(0,214,143,0.1);
+      --green-border: rgba(0,214,143,0.3);
+
+      --amber:        #ffb520;
+      --amber-bg:     rgba(255,181,32,0.1);
+      --amber-border: rgba(255,181,32,0.3);
+
+      --red:          #ff4757;
+      --red-bg:       rgba(255,71,87,0.1);
+      --red-border:   rgba(255,71,87,0.3);
+
+      --text-primary:   #f0f2f7;
+      --text-secondary: #8a91a8;
+      --text-dim:       #4a5068;
+
+      --font-display: 'Barlow Condensed', sans-serif;
+      --font-body:    'Barlow', sans-serif;
+
+      --radius-sm: 6px;
+      --radius-md: 12px;
+      --radius-lg: 18px;
+
+      --transition: 0.2s cubic-bezier(0.4,0,0.2,1);
+    }
+
+    /* =====================================================================
+       RESET & BASE
+    ===================================================================== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      height: 100%;
+      background: var(--bg-deep);
+      color: var(--text-primary);
+      font-family: var(--font-body);
+      font-size: 15px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* Subtle background grid pattern — industrial graph-paper feel */
+    body::before {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.015) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.015) 1px, transparent 1px);
+      background-size: 28px 28px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    /* =====================================================================
+       LAYOUT WRAPPER
+    ===================================================================== */
+    .app-wrapper {
+      position: relative;
+      z-index: 1;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      max-width: 480px;
+      margin: 0 auto;
+      padding: 0 0 32px;
+    }
+
+    /* =====================================================================
+       HEADER
+    ===================================================================== */
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 20px 20px 16px;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, rgba(0,87,184,0.12) 0%, transparent 100%);
+    }
+
+    .header-logo {
+      width: 38px;
+      height: 38px;
+      background: var(--blue-primary);
+      border-radius: var(--radius-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 0 0 2px rgba(0,87,184,0.4), 0 4px 16px rgba(0,87,184,0.3);
+    }
+
+    .header-logo svg { width: 22px; height: 22px; fill: #fff; }
+
+    .header-text {}
+    .header-title {
+      font-family: var(--font-display);
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-primary);
+      line-height: 1;
+    }
+    .header-subtitle {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--blue-light);
+      margin-top: 2px;
+    }
+
+    /* Live clock badge */
+    .header-clock {
+      margin-left: auto;
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      white-space: nowrap;
+    }
+
+    /* =====================================================================
+       MAIN CONTENT
+    ===================================================================== */
+    .main-content { padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+
+    /* =====================================================================
+       SCANNER CARD
+    ===================================================================== */
+    .scanner-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+
+    .scanner-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .scanner-label {
+      font-family: var(--font-display);
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+    }
+
+    /* Pulsing dot indicator */
+    .scanner-status-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--text-dim);
+      transition: background var(--transition), box-shadow var(--transition);
+    }
+    .scanner-status-dot.active {
+      background: var(--green);
+      box-shadow: 0 0 0 3px rgba(0,214,143,0.2), 0 0 12px rgba(0,214,143,0.4);
+      animation: pulse-dot 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse-dot {
+      0%, 100% { box-shadow: 0 0 0 3px rgba(0,214,143,0.2), 0 0 12px rgba(0,214,143,0.3); }
+      50%       { box-shadow: 0 0 0 6px rgba(0,214,143,0.1), 0 0 20px rgba(0,214,143,0.5); }
+    }
+
+    /* The html5-qrcode library injects its video inside this div */
+    #qr-reader {
+      width: 100%;
+      background: #000;
+      min-height: 240px;
+      position: relative;
+    }
+
+    /* Style the video element injected by html5-qrcode */
+    #qr-reader video {
+      width: 100% !important;
+      height: auto !important;
+      display: block;
+      object-fit: cover;
+    }
+
+    /* Override default html5-qrcode styles for a cleaner look */
+    #qr-reader > div:last-child { display: none !important; } /* Hide default footer */
+    #qr-reader img { display: none !important; } /* Hide QR icon overlay */
+    #qr-reader__scan_region { border: none !important; } /* Clean border */
+
+    /* Scanning overlay — crosshair frame */
+    .scan-overlay {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity 0.3s;
+    }
+    .scan-overlay.visible { opacity: 1; }
+
+    .scan-frame {
+      width: 200px;
+      height: 110px;
+      position: relative;
+    }
+    /* Corner markers */
+    .scan-frame::before, .scan-frame::after,
+    .scan-frame-inner::before, .scan-frame-inner::after {
+      content: '';
+      position: absolute;
+      width: 22px; height: 22px;
+      border-color: var(--blue-light);
+      border-style: solid;
+    }
+    .scan-frame::before  { top: 0;    left: 0;    border-width: 3px 0 0 3px; }
+    .scan-frame::after   { top: 0;    right: 0;   border-width: 3px 3px 0 0; }
+    .scan-frame-inner::before  { bottom: 0; left: 0;  border-width: 0 0 3px 3px; }
+    .scan-frame-inner::after   { bottom: 0; right: 0; border-width: 0 3px 3px 0; }
+
+    /* Animated scan line */
+    .scan-line {
+      position: absolute;
+      left: 4px; right: 4px;
+      height: 2px;
+      background: linear-gradient(90deg, transparent, var(--blue-light), transparent);
+      box-shadow: 0 0 8px var(--blue-light);
+      top: 0;
+      animation: scan-sweep 1.8s ease-in-out infinite;
+    }
+    @keyframes scan-sweep {
+      0%   { top: 10%;  opacity: 1; }
+      50%  { top: 85%;  opacity: 1; }
+      100% { top: 10%;  opacity: 1; }
+    }
+
+    /* Idle placeholder when scanner is off */
+    #scanner-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 48px 24px;
+      color: var(--text-dim);
+      min-height: 220px;
+    }
+    #scanner-placeholder svg { opacity: 0.4; }
+    #scanner-placeholder p {
+      font-size: 13px;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+
+    /* =====================================================================
+       CONTROL BUTTON
+    ===================================================================== */
+    .btn-scan {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: calc(100% - 32px);
+      margin: 16px;
+      padding: 16px;
+      border: none;
+      border-radius: var(--radius-md);
+      background: var(--blue-primary);
+      color: #fff;
+      font-family: var(--font-display);
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background var(--transition), box-shadow var(--transition), transform var(--transition);
+      box-shadow: 0 4px 20px rgba(0,87,184,0.4);
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    .btn-scan:active { transform: scale(0.97); background: #004fa0; }
+    .btn-scan:disabled { background: var(--bg-card-alt); color: var(--text-dim); box-shadow: none; cursor: not-allowed; }
+    .btn-scan svg { width: 20px; height: 20px; flex-shrink: 0; }
+
+    /* =====================================================================
+       MANUAL ENTRY FALLBACK
+    ===================================================================== */
+    .manual-section {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+    }
+
+    .section-title {
+      font-family: var(--font-display);
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-bottom: 12px;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 10px;
+      align-items: stretch;
+    }
+
+    .sku-input {
+      flex: 1;
+      background: var(--bg-deep);
+      border: 1px solid var(--border-bright);
+      border-radius: var(--radius-sm);
+      padding: 13px 14px;
+      color: var(--text-primary);
+      font-family: var(--font-display);
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      outline: none;
+      transition: border-color var(--transition), box-shadow var(--transition);
+      -webkit-appearance: none;
+    }
+    .sku-input::placeholder { color: var(--text-dim); font-weight: 400; }
+    .sku-input:focus {
+      border-color: var(--blue-light);
+      box-shadow: 0 0 0 3px rgba(26,143,255,0.15);
+    }
+
+    .btn-manual {
+      padding: 13px 18px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card-alt);
+      color: var(--text-secondary);
+      font-family: var(--font-display);
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      cursor: pointer;
+      border: 1px solid var(--border-bright);
+      transition: all var(--transition);
+      white-space: nowrap;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .btn-manual:active { transform: scale(0.96); }
+    .btn-manual:hover { background: var(--blue-primary); color: #fff; border-color: var(--blue-primary); }
+
+    /* =====================================================================
+       RESULT / STATUS CARD
+    ===================================================================== */
+    .result-card {
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      display: none;
+      animation: slide-up 0.3s cubic-bezier(0.34,1.56,0.64,1);
+    }
+    .result-card.visible { display: block; }
+
+    @keyframes slide-up {
+      from { opacity: 0; transform: translateY(12px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    .result-card.state-success {
+      background: var(--green-bg);
+      border: 1px solid var(--green-border);
+    }
+    .result-card.state-error {
+      background: var(--red-bg);
+      border: 1px solid var(--red-border);
+    }
+    .result-card.state-loading {
+      background: var(--amber-bg);
+      border: 1px solid var(--amber-border);
+    }
+
+    .result-state-icon {
+      font-size: 26px;
+      margin-bottom: 10px;
+      display: block;
+    }
+
+    .result-label {
+      font-family: var(--font-display);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-bottom: 6px;
+    }
+    .state-success .result-label { color: var(--green); }
+    .state-error   .result-label { color: var(--red); }
+    .state-loading .result-label { color: var(--amber); }
+
+    .result-message {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text-primary);
+      line-height: 1.4;
+    }
+
+    /* Data grid for success state */
+    .result-data-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .data-chip {
+      background: rgba(255,255,255,0.06);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+    }
+    .data-chip-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+    }
+    .data-chip-value {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--text-primary);
+      letter-spacing: 0.04em;
+      word-break: break-all;
+    }
+    .data-chip-value.highlight { color: var(--green); }
+
+    /* Loading spinner */
+    .spinner {
+      display: inline-block;
+      width: 18px; height: 18px;
+      border: 2px solid rgba(255,181,32,0.3);
+      border-top-color: var(--amber);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      vertical-align: middle;
+      margin-right: 8px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* =====================================================================
+       SCAN COUNTER / FOOTER
+    ===================================================================== */
+    .footer-stats {
+      display: flex;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+
+    .stat-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 8px 12px;
+      flex: 1;
+    }
+    .stat-chip + .stat-chip { margin-left: 10px; }
+
+    .stat-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+    .stat-dot.green { background: var(--green); }
+    .stat-dot.red   { background: var(--red); }
+
+    .stat-body { display: flex; flex-direction: column; }
+    .stat-val {
+      font-family: var(--font-display);
+      font-size: 22px;
+      font-weight: 800;
+      line-height: 1;
+      color: var(--text-primary);
+    }
+    .stat-key {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-top: 1px;
+    }
+
+    /* =====================================================================
+       RESPONSIVE TWEAKS
+    ===================================================================== */
+    @media (max-width: 360px) {
+      .header-title { font-size: 17px; }
+      .data-chip-value { font-size: 15px; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="app-wrapper">
+
+  <!-- ── HEADER ─────────────────────────────────────────────────── -->
+  <header class="header">
+    <div class="header-logo">
+      <!-- Barcode icon -->
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M2 4h2v16H2V4zm3 0h1v16H5V4zm2 0h2v16H7V4zm3 0h1v16h-1V4zm2 0h3v16h-3V4zm4 0h1v16h-1V4zm2 0h1v16h-1V4zm2 0h2v16h-2V4z"/>
+      </svg>
+    </div>
+    <div class="header-text">
+      <div class="header-title">FG Scanner</div>
+      <div class="header-subtitle">Whirlpool MES · Finished Goods</div>
+    </div>
+    <div class="header-clock" id="clock">--:--:--</div>
+  </header>
+
+  <!-- ── MAIN CONTENT ───────────────────────────────────────────── -->
+  <main class="main-content">
+
+    <!-- SCANNER CARD -->
+    <div class="scanner-card">
+      <div class="scanner-card-header">
+        <span class="scanner-label">Camera Scanner</span>
+        <div class="scanner-status-dot" id="status-dot"></div>
+      </div>
+
+      <!-- html5-qrcode mounts into this div -->
+      <div style="position:relative;">
+        <div id="qr-reader"></div>
+
+        <!-- Scanning crosshair overlay (shown while camera is active) -->
+        <div class="scan-overlay" id="scan-overlay">
+          <div class="scan-frame">
+            <div class="scan-frame-inner"></div>
+            <div class="scan-line"></div>
+          </div>
+        </div>
+
+        <!-- Idle placeholder (shown before camera starts) -->
+        <div id="scanner-placeholder">
+          <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2">
+            <rect x="2" y="3" width="7" height="7" rx="1"/>
+            <rect x="15" y="3" width="7" height="7" rx="1"/>
+            <rect x="2" y="14" width="7" height="7" rx="1"/>
+            <path d="M15 14h2v2h-2zM19 14h2v2h-2zM17 16v2h2M15 18h2v2h-2zM19 18h2M19 20h2"/>
+          </svg>
+          <p>Press Start to activate camera</p>
+        </div>
+      </div>
+
+      <!-- START / RESTART BUTTON -->
+      <button class="btn-scan" id="btn-scan" onclick="startScanner()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+        Start Scan
+      </button>
+    </div>
+
+    <!-- RESULT / STATUS CARD -->
+    <div class="result-card" id="result-card">
+      <span class="result-state-icon" id="result-icon"></span>
+      <div class="result-label" id="result-label"></div>
+      <div class="result-message" id="result-message"></div>
+      <div class="result-data-grid" id="result-grid" style="display:none;"></div>
+    </div>
+
+    <!-- MANUAL ENTRY FALLBACK -->
+    <div class="manual-section">
+      <div class="section-title">Manual Entry (Fallback)</div>
+      <div class="input-row">
+        <input
+          class="sku-input"
+          id="manual-sku"
+          type="text"
+          inputmode="numeric"
+          placeholder="Enter SKU number…"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+        />
+        <button class="btn-manual" onclick="submitManualSku()">Submit</button>
+      </div>
+    </div>
+
+    <!-- SESSION STATS -->
+    <div class="footer-stats">
+      <div class="stat-chip">
+        <div class="stat-dot green"></div>
+        <div class="stat-body">
+          <div class="stat-val" id="count-success">0</div>
+          <div class="stat-key">Scans OK</div>
+        </div>
+      </div>
+      <div class="stat-chip">
+        <div class="stat-dot red"></div>
+        <div class="stat-body">
+          <div class="stat-val" id="count-error">0</div>
+          <div class="stat-key">Errors</div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+</div><!-- /.app-wrapper -->
+
+<!-- =====================================================================
+     JAVASCRIPT
+===================================================================== -->
+<script>
+  // ── State ─────────────────────────────────────────────────────────────
+  let html5QrCode   = null;   // html5-qrcode instance
+  let isScanning    = false;  // Camera currently active?
+  let isProcessing  = false;  // Backend call in-flight?
+  let countSuccess  = 0;
+  let countError    = 0;
+
+  // ── Elements ──────────────────────────────────────────────────────────
+  const btnScan       = document.getElementById('btn-scan');
+  const resultCard    = document.getElementById('result-card');
+  const resultIcon    = document.getElementById('result-icon');
+  const resultLabel   = document.getElementById('result-label');
+  const resultMessage = document.getElementById('result-message');
+  const resultGrid    = document.getElementById('result-grid');
+  const statusDot     = document.getElementById('status-dot');
+  const scanOverlay   = document.getElementById('scan-overlay');
+  const placeholder   = document.getElementById('scanner-placeholder');
+  const manualInput   = document.getElementById('manual-sku');
+  const elSuccess     = document.getElementById('count-success');
+  const elError       = document.getElementById('count-error');
+
+  // ── Live Clock ────────────────────────────────────────────────────────
+  function updateClock() {
+    const now  = new Date();
+    const h    = String(now.getHours()).padStart(2,'0');
+    const m    = String(now.getMinutes()).padStart(2,'0');
+    const s    = String(now.getSeconds()).padStart(2,'0');
+    document.getElementById('clock').textContent = `${h}:${m}:${s}`;
+  }
+  updateClock();
+  setInterval(updateClock, 1000);
+
+  // ── startScanner() ────────────────────────────────────────────────────
+  // Initialises or re-initialises the html5-qrcode library.
+  // Prefers the rear (environment) camera for mobile devices.
+  async function startScanner() {
+    if (isProcessing) return; // Ignore tap while saving to sheet
+
+    // Stop any existing session before starting fresh
+    if (html5QrCode && isScanning) {
+      try { await html5QrCode.stop(); } catch(e) { /* ignore */ }
+      isScanning = false;
+    }
+
+    // Destroy old instance to free camera resource
+    if (html5QrCode) {
+      try { html5QrCode.clear(); } catch(e) { /* ignore */ }
+    }
+
+    // Clear any previous result
+    hideResult();
+
+    // Create a fresh scanner instance bound to the #qr-reader div
+    html5QrCode = new Html5Qrcode("qr-reader");
+
+    const config = {
+      fps            : 10,       // Frames per second to decode
+      qrbox          : { width: 240, height: 130 }, // Scan target area
+      aspectRatio    : 1.6,      // Landscape viewfinder
+      disableFlip    : false,    // Allow mirrored barcodes
+      // Scan these barcode formats; 1D formats cover all Whirlpool barcodes
+      formatsToSupport: [
+        Html5QrcodeSupportedFormats.CODE_128,
+        Html5QrcodeSupportedFormats.CODE_39,
+        Html5QrcodeSupportedFormats.EAN_13,
+        Html5QrcodeSupportedFormats.EAN_8,
+        Html5QrcodeSupportedFormats.UPC_A,
+        Html5QrcodeSupportedFormats.UPC_E,
+        Html5QrcodeSupportedFormats.ITF,
+        Html5QrcodeSupportedFormats.QR_CODE,
+        Html5QrcodeSupportedFormats.DATA_MATRIX,
+      ]
+    };
+
+    const cameraConfig = {
+      // Plain string form — required for Chrome on Android
+      facingMode: "environment"
+    };
+
+    try {
+      await html5QrCode.start(
+        cameraConfig,
+        config,
+        onScanSuccess,   // Called on every successful decode
+        null             // Suppress per-frame error logs (not true errors)
+      );
+
+      // Camera is live — update UI
+      isScanning = true;
+      placeholder.style.display = 'none';
+      scanOverlay.classList.add('visible');
+      statusDot.classList.add('active');
+      btnScan.textContent = '⟳  Restart Scanner';
+      btnScan.disabled = false;
+
+    } catch (err) {
+      showResult('error', '⚠', 'Camera Error', `Could not start camera: ${err.message || err}. Try manual entry below.`);
+      statusDot.classList.remove('active');
+      btnScan.disabled = false;
+    }
+  }
+
+  // ── onScanSuccess(decodedText) ─────────────────────────────────────────
+  // Fired by html5-qrcode when a barcode is decoded.
+  async function onScanSuccess(decodedText) {
+    if (isProcessing) return; // De-bounce: ignore extra scans during save
+
+    // Immediately stop the camera to prevent double-scans
+    if (html5QrCode && isScanning) {
+      try { await html5QrCode.stop(); } catch(e) { /* ignore */ }
+      isScanning = false;
+    }
+
+    scanOverlay.classList.remove('visible');
+    statusDot.classList.remove('active');
+
+    // Haptic feedback on mobile (if supported)
+    if (navigator.vibrate) navigator.vibrate(80);
+
+    submitSku(decodedText.trim());
+  }
+
+  // ── submitManualSku() ──────────────────────────────────────────────────
+  // Called by the manual entry button.
+  function submitManualSku() {
+    const sku = manualInput.value.trim();
+    if (!sku) {
+      manualInput.focus();
+      showResult('error', '✕', 'Input Required', 'Please enter a SKU number.');
+      return;
+    }
+    manualInput.value = '';
+    submitSku(sku);
+  }
+
+  // Allow pressing Enter in the manual input field
+  manualInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submitManualSku();
+  });
+
+  // ── APPS SCRIPT URL ───────────────────────────────────────────────────
+  // IMPORTANT: Paste your deployed Apps Script Web App URL here.
+  // It looks like: https://script.google.com/macros/s/YOUR_ID/exec
+  const APPS_SCRIPT_URL = "YOUR_APPS_SCRIPT_URL_HERE";
+
+  // ── submitSku(sku) ─────────────────────────────────────────────────────
+  // Sends the FG Code to the Apps Script backend via fetch() and handles
+  // the response. Using fetch() instead of google.script.run allows this
+  // page to be hosted anywhere (GitHub Pages) without the iframe restriction.
+  function submitSku(sku) {
+    if (!sku) return;
+    isProcessing = true;
+    btnScan.disabled = true;
+
+    // Show loading state immediately for responsiveness
+    showResult(
+      'loading', '',
+      'Processing…',
+      `<span class="spinner"></span> Looking up FG Code <strong>${escHtml(sku)}</strong> and logging scan…`
+    );
+
+    // Build the URL with the fgcode query parameter
+    const url = `${APPS_SCRIPT_URL}?fgcode=${encodeURIComponent(sku)}`;
+
+    // fetch() works from any origin — no iframe restriction
+    fetch(url)
+      .then(function(res) {
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        return res.json();
+      })
+      .then(function(response) {
+        isProcessing = false;
+        btnScan.disabled = false;
+
+        if (response.success) {
+          countSuccess++;
+          elSuccess.textContent = countSuccess;
+          showResult(
+            'success', '✓',
+            'Scan Logged Successfully',
+            'FG Code matched and recorded to feeding sheet.',
+            { sku: response.sku, fgCode: response.fgCode }
+          );
+        } else {
+          countError++;
+          elError.textContent = countError;
+          showResult('error', '✕', 'Scan Failed', response.message);
+        }
+      })
+      .catch(function(err) {
+        isProcessing = false;
+        btnScan.disabled = false;
+        countError++;
+        elError.textContent = countError;
+        showResult('error', '⚠', 'Connection Error', `Could not reach the server. Check your connection. (${err.message || err})`);
+      });
+  }
+
+  // ── showResult(state, icon, label, message, data?) ─────────────────────
+  // Renders the result card in success / error / loading state.
+  function showResult(state, icon, label, message, data) {
+    resultCard.className = `result-card visible state-${state}`;
+    resultIcon.textContent  = icon;
+    resultLabel.textContent = label;
+    resultMessage.innerHTML = message;
+
+    if (data && data.sku && data.fgCode) {
+      resultGrid.style.display = 'grid';
+      resultGrid.innerHTML = `
+        <div class="data-chip">
+          <div class="data-chip-label">SKU</div>
+          <div class="data-chip-value">${escHtml(data.sku)}</div>
+        </div>
+        <div class="data-chip">
+          <div class="data-chip-label">FG Code</div>
+          <div class="data-chip-value highlight">${escHtml(data.fgCode)}</div>
+        </div>
+      `;
+    } else {
+      resultGrid.style.display = 'none';
+      resultGrid.innerHTML = '';
+    }
+  }
+
+  // ── hideResult() ───────────────────────────────────────────────────────
+  function hideResult() {
+    resultCard.className = 'result-card';
+    resultGrid.style.display = 'none';
+  }
+
+  // ── escHtml(str) ───────────────────────────────────────────────────────
+  // Basic XSS prevention for values rendered via innerHTML.
+  function escHtml(str) {
+    return String(str)
+      .replace(/&/g,'&amp;')
+      .replace(/</g,'&lt;')
+      .replace(/>/g,'&gt;')
+      .replace(/"/g,'&quot;');
+  }
+</script>
+</body>
+</html>
